@@ -1,7 +1,3 @@
-This script is a nice, self-contained two-tower recommender system pipeline. Below is a README-style explanation that walks through what it does and how the pieces fit together.
-
-***
-
 ### Recommender System with Two-Tower Model on Amazon All_Beauty
 
 This project trains and evaluates a two-tower recommendation model on the **Amazon Reviews 2023 – All_Beauty** subset. It uses implicit feedback (binary like/dislike derived from ratings), negative sampling, and optionally item text features from product metadata.
@@ -487,9 +483,3 @@ This gives overall test performance and how well the model serves cold vs medium
    - Build `item_text_features.npy` (if `USE_ITEM_TEXT = True`)
    - Train the model, print validation metrics, save `best_model.pt`
    - Print final test and bucket metrics
-
-***
-
-Is there a specific part you want to expand into more mathematical detail (e.g., the loss with negative sampling, the metric definitions, or the TF‑IDF + SVD pipeline)?
-
-Sources
