@@ -23,17 +23,15 @@ META_PATH = "/Users/aruneshvenkatesan/Documents/RU_DATA/IR/RecSys/raw_review_All
 
 EMBED_DIM = 64
 BATCH_SIZE = 256
-NUM_EPOCHS = 50
+NUM_EPOCHS = 22
 NUM_NEGATIVES = 3
 LR = 1e-3
 WEIGHT_DECAY = 1e-5
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 USE_ITEM_TEXT = True
 ITEM_TEXT_DIM = 128
+MIN_USER_INTERACTIONS = 5  # or 3
 
-# -------------------------
-# STEP 0: BUILD TRAIN/VAL/TEST FROM RAW
-# -------------------------
 if not (os.path.exists(TRAIN_PATH) and os.path.exists(VAL_PATH) and os.path.exists(TEST_PATH)):
     print("Train/val/test CSVs not found. Building from raw JSONL...")
 
@@ -115,7 +113,27 @@ if "label" not in train_df.columns:
     val_df["label"]   = (val_df["rating"]   >= 4).astype(int)
     test_df["label"]  = (test_df["rating"]  >= 4).astype(int)
 
-# Filter val/test to users/items seen in train
+# -------------------------
+# FILTER: users with at least MIN_USER_INTERACTIONS in TRAIN
+# -------------------------
+user_inter_counts = (
+    train_df.groupby("user_id")["parent_asin"]
+    .nunique()
+)
+
+keep_users = set(
+    user_inter_counts[user_inter_counts >= MIN_USER_INTERACTIONS].index
+)
+
+print(f"Keeping {len(keep_users)} users with ≥{MIN_USER_INTERACTIONS} interactions in train")
+print(f"Dropping {train_df['user_id'].nunique() - len(keep_users)} very sparse users")
+
+# Filter all splits to these users
+train_df = train_df[train_df["user_id"].isin(keep_users)].reset_index(drop=True)
+val_df   = val_df[val_df["user_id"].isin(keep_users)].reset_index(drop=True)
+test_df  = test_df[test_df["user_id"].isin(keep_users)].reset_index(drop=True)
+
+# Now filter val/test to users/items seen in (filtered) train
 train_users = set(train_df["user_id"])
 train_items = set(train_df["parent_asin"])
 
@@ -255,7 +273,7 @@ class TwoTowerIDOnly(nn.Module):
 class TwoTowerWithItemText(nn.Module):
     """
     User tower: ID embedding only.
-    Item tower: ID embedding + projected text embedding (concatenated).
+    Item tower: ID embedding + projected text embedding.
     """
     def __init__(self, num_users, num_items,
                  user_emb_dim=64,
@@ -294,7 +312,7 @@ class TwoTowerWithItemText(nn.Module):
         return torch.sigmoid(scores)
 
 # -------------------------
-# BUILD ITEM TEXT FEATURES FROM META (RUN ONCE)
+# BUILDING ITEM TEXT FEATURES FROM META
 # -------------------------
 def build_item_text_features_from_meta(meta_path, item2id,
                                        text_dim=ITEM_TEXT_DIM,
@@ -394,17 +412,36 @@ train_loader = DataLoader(
 # Load or build item text features from metadata
 item_text_tensor = None
 if USE_ITEM_TEXT:
-    if not os.path.exists("item_text_features.npy"):
-        print("item_text_features.npy not found. Building from metadata ...")
+    need_build = True
+
+    if os.path.exists("item_text_features.npy"):
+        item_text_features = np.load("item_text_features.npy")
+        if item_text_features.shape == (num_items, ITEM_TEXT_DIM):
+            # Existing file matches current item2id / config
+            need_build = False
+        else:
+            print(
+                "Existing item_text_features.npy shape",
+                item_text_features.shape,
+                "!= (num_items, ITEM_TEXT_DIM) =",
+                (num_items, ITEM_TEXT_DIM),
+                " -> rebuilding from metadata..."
+            )
+
+    if need_build:
         build_item_text_features_from_meta(
             META_PATH,
             item2id,
             text_dim=ITEM_TEXT_DIM,
             save_path="item_text_features.npy"
         )
-    item_text_features = np.load("item_text_features.npy")
-    assert item_text_features.shape == (num_items, ITEM_TEXT_DIM)
-    item_text_tensor = torch.tensor(item_text_features, dtype=torch.float32, device=DEVICE)
+        item_text_features = np.load("item_text_features.npy")
+        assert item_text_features.shape == (num_items, ITEM_TEXT_DIM)
+
+    item_text_tensor = torch.tensor(
+        item_text_features, dtype=torch.float32, device=DEVICE
+    )
+
 
 # Choose model
 if USE_ITEM_TEXT:
@@ -474,7 +511,7 @@ def train_one_epoch(model, loader, optimizer, criterion, device, item_text_tenso
     )
 
 # -------------------------
-# EVALUATION HELPERS
+# EVALUATION
 # -------------------------
 @torch.no_grad()
 def build_user_item_mappings(df, user2id, item2id):
